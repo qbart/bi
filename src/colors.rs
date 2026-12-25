@@ -17,7 +17,11 @@ pub struct Swatch {
 }
 
 /// Every colour literal in `line`, as char ranges within it.
-pub fn swatches(line: &str) -> Vec<Swatch> {
+///
+/// `constructors` are the vector types that also spell a colour in the file
+/// this line came from — `float3` and `float4` in Slang, nothing elsewhere.
+/// The caller knows the file type; this scan does not and should not.
+pub fn swatches(line: &str, constructors: &[&str]) -> Vec<Swatch> {
     let chars: Vec<char> = line.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -27,7 +31,8 @@ pub fn swatches(line: &str) -> Vec<Swatch> {
             '#' => hex(&chars, i),
             'r' | 'R' => functional(&chars, i),
             _ => None,
-        };
+        }
+        .or_else(|| constructors.iter().find_map(|name| constructor(&chars, i, name)));
         match found {
             Some(swatch) => {
                 i = swatch.range.end;
@@ -116,6 +121,46 @@ fn functional(chars: &[char], at: usize) -> Option<Swatch> {
     Some(Swatch { range: at..close + 1, rgb: (rgb[0], rgb[1], rgb[2]) })
 }
 
+/// `float3(r, g, b)` and its kin: a vector type named by the caller, whose
+/// trailing digit says how many components it takes.
+///
+/// Always in float space — `float3(1, 0, 0)` is red because the type says so —
+/// and every component has to be a literal number: `float3(0.5)` is a splat
+/// and `float3(x, 0, 0)` is arithmetic, and neither names a colour.
+fn constructor(chars: &[char], at: usize, name: &str) -> Option<Swatch> {
+    let word = |c: &char| c.is_alphanumeric() || *c == '_';
+    if at > 0 && word(&chars[at - 1]) {
+        return None;
+    }
+    let len = name.chars().count();
+    if chars.len() < at + len + 1 || !chars[at..at + len].iter().copied().eq(name.chars()) {
+        return None;
+    }
+    if chars[at + len] != '(' {
+        return None;
+    }
+    let arity = name.chars().last()?.to_digit(10)? as usize;
+    if !(3..=4).contains(&arity) {
+        return None;
+    }
+
+    let open = at + len + 1;
+    let close = open + chars[open..].iter().position(|&c| c == ')')?;
+    let inside: String = chars[open..close].iter().collect();
+    let parts: Vec<&str> = inside.split(',').map(str::trim).collect();
+    if parts.len() != arity {
+        return None;
+    }
+    let mut rgb = [0u8; 3];
+    for (slot, part) in rgb.iter_mut().zip(&parts) {
+        *slot = channel(part, true)?;
+    }
+    if arity == 4 && !is_number(parts[3]) {
+        return None;
+    }
+    Some(Swatch { range: at..close + 1, rgb: (rgb[0], rgb[1], rgb[2]) })
+}
+
 /// Whether a component is written as a float: a `.` in it, or an `f` after it.
 fn is_float(text: &str) -> bool {
     let text = text.trim();
@@ -173,7 +218,11 @@ mod tests {
     use super::*;
 
     fn found(line: &str) -> Vec<(String, (u8, u8, u8))> {
-        swatches(line)
+        found_with(line, &[])
+    }
+
+    fn found_with(line: &str, constructors: &[&str]) -> Vec<(String, (u8, u8, u8))> {
+        swatches(line, constructors)
             .into_iter()
             .map(|s| (line.chars().skip(s.range.start).take(s.range.len()).collect(), s.rgb))
             .collect()
@@ -270,6 +319,32 @@ mod tests {
     #[test]
     fn two_on_one_line_are_two() {
         assert_eq!(found("#000000 #ffffff").len(), 2);
+    }
+
+    const SLANG: &[&str] = &["float3", "float4"];
+
+    #[test]
+    fn a_vector_constructor_is_a_colour_when_the_caller_says_so() {
+        let line = "float3 albedo = float3(0.8, 0.3, 0.2);";
+        assert_eq!(found_with(line, SLANG), [("float3(0.8, 0.3, 0.2)".to_string(), (204, 77, 51))]);
+        assert!(found(line).is_empty(), "and nothing without being asked");
+    }
+
+    #[test]
+    fn a_constructor_is_always_in_float_space() {
+        assert_eq!(found_with("float3(1, 0, 0)", SLANG).first().unwrap().1, (255, 0, 0));
+        assert_eq!(found_with("float4(1, 0.5, 0, 0.25)", SLANG).first().unwrap().1, (255, 128, 0));
+    }
+
+    #[test]
+    fn a_constructor_takes_exactly_its_arity_of_literals() {
+        assert!(found_with("float3(0.5)", SLANG).is_empty(), "a splat");
+        assert!(found_with("float3(x, 0, 0)", SLANG).is_empty());
+        assert!(found_with("float3(1, 0, 0, 1)", SLANG).is_empty());
+        assert!(found_with("float4(1, 0, 0)", SLANG).is_empty());
+        assert!(found_with("float4(1, 0, 0, a)", SLANG).is_empty());
+        assert!(found_with("myfloat3(1, 0, 0)", SLANG).is_empty(), "someone else's function");
+        assert!(found_with("float3 (1, 0, 0)", SLANG).is_empty());
     }
 
     #[test]

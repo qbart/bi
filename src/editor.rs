@@ -1757,10 +1757,18 @@ fn color_swatches(
     use crate::decoration::{Decoration, Layer};
     use crate::theme::{Color, Style};
 
+    // The vector types that also spell a colour, by file type. A `float3` is a
+    // position or a normal as often as a colour, so this is opt-in per
+    // language; see `docs/specs/colors.md`.
+    let constructors: &[&str] = match filetype_of(buffer) {
+        Some("slang") => &["float3", "float4"],
+        _ => &[],
+    };
+
     for row in rows.start..rows.end.min(buffer.line_count()) {
         let line = buffer.line(row);
         let start = buffer.rope().line_to_char(row);
-        for swatch in crate::colors::swatches(&line) {
+        for swatch in crate::colors::swatches(&line, constructors) {
             let (r, g, b) = swatch.rgb;
             let (fr, fg_, fb) = crate::colors::readable_on(swatch.rgb);
             out.push(Decoration::Repaint {
@@ -26993,6 +27001,18 @@ mod tests {
         assert_eq!(style.bg, Some(crate::theme::Color::Rgb(0xfb, 0x49, 0x34)));
         assert_eq!(style.fg, Some(crate::theme::Color::Rgb(0, 0, 0)), "readable on that red");
         assert_eq!(*layer, Layer::Under);
+    }
+
+    #[test]
+    fn a_float3_is_a_colour_in_slang_and_nowhere_else() {
+        for (file, expected) in [("lit.slang", 1), ("lit.hlsl", 0), ("lit.txt", 0)] {
+            let mut ed = editor("float3 albedo = float3(0.8, 0.3, 0.2);\n");
+            ed.buffer_mut().unwrap().path = Some(std::path::PathBuf::from(file));
+            ex(&mut ed, "set todo_comments false");
+            ex(&mut ed, "set indent_guides false");
+
+            assert_eq!(ed.decorations(ed.focus(), 0..1).len(), expected, "{file}");
+        }
     }
 
     #[test]

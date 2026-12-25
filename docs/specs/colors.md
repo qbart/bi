@@ -34,6 +34,31 @@ one literal in two number systems. A `1` next to a `1.0` is the same 1.0.
 colour of three clamped 255s. It has to parse as a number — `rgba(1,2,3,x)` is
 not a colour — and that is all it is asked for.
 
+### Vector constructors, in Slang
+
+```
+float3(0.8, 0.3, 0.2)       always floats, where 1.0 is 255
+float4(1, 0.5, 0, 0.25)     the fourth is alpha, parsed and ignored
+```
+
+Recognised **only in `*.slang` files.** A `float3` is a colour as often as it
+is a position or a normal, and nothing in the literal says which; the spelling
+is turned on for the one language it was asked for rather than for every file
+that happens to contain the word.
+
+That puts a file type next to the scanner, which the rule below says it must
+not know. It still does not: `colors::swatches` takes the extra constructor
+names it should look for as an argument, and the decoration provider — which
+already knows the buffer's file type — decides what to pass. Slang passes
+`float3` and `float4`; every other file passes nothing and gets exactly the
+spellings above. Adding a language is one line in the provider.
+
+A constructor is always in float space, whether or not its components carry a
+`.`: `float3(1, 0, 0)` is red, because the type says so. It has to be a whole
+word — `myfloat3(` is someone else's function — and take exactly as many
+literal numbers as its name says: `float3(0.5)` (a splat) and `float3(x, 0, 0)`
+are left alone.
+
 Out of range clamps rather than being rejected: `rgb(300,0,0)` is red, which is
 what the person who typed it meant and what every renderer they will hand it to
 does.
@@ -116,3 +141,6 @@ is why decorations carry a resolved style rather than a theme key.
   brightness average gets wrong gets black.
 - The range covers the literal and nothing around it.
 - Off produces nothing at all.
+- `float3(0.8, 0.3, 0.2)` is a colour in a `.slang` file and nothing in any
+  other; `float3(1, 0, 0)` is red; `float4` takes four; a splat, a variable
+  component or `myfloat3(` produce nothing.
